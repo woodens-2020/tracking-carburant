@@ -184,14 +184,14 @@ def au_demarrage():
             if db.query(AuditLog).filter(AuditLog.action == MARQUEUR).first():
                 return
             ch = calculer(db)
-            print(f"[reclassement bars] APERÇU (rien modifié) : {resume(ch)}")
-            print(f"[reclassement bars] APERÇU par employé : {_apercu_detail(ch, db)}")
+            print(f"[reclassement bars] APERÇU (rien modifié) : {resume(ch)}", flush=True)
+            print(f"[reclassement bars] APERÇU par employé : {_apercu_detail(ch, db)}", flush=True)
             return
         r = appliquer(db)
         if r is not None:
-            print(f"[reclassement bars] fait : {r}")
+            print(f"[reclassement bars] fait : {r}", flush=True)
     except Exception as e:
         db.rollback()
-        print(f"[reclassement bars] non fait : {e}")
+        print(f"[reclassement bars] non fait : {e}", flush=True)
     finally:
         db.close()
