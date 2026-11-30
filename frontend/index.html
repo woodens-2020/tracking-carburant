@@ -8194,6 +8194,17 @@ select.sk-input{appearance:auto;-webkit-appearance:auto}
           <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:rgba(255,255,255,.3);margin-bottom:4px">Montant total</div>
           <div id="pcmd-enc-total-display" style="font-size:31px;font-weight:800;color:#60a5fa">G 0.00</div>
         </div>
+        <div class="pos-form-row" id="pcmd-enc-lieu-row">
+          <div style="flex:1">
+            <label class="pos-label">Bar</label>
+            <select class="pos-select" id="pcmd-enc-lieu">
+              <option value="">— Choisir le bar —</option>
+              <option value="DEVANT">Bar Devant</option>
+              <option value="PISCINE">Bar Piscine</option>
+            </select>
+            <div id="pcmd-enc-lieu-note" style="font-size:12px;color:rgba(255,255,255,.4);margin-top:4px"></div>
+          </div>
+        </div>
         <div class="pos-form-row">
           <div style="flex:1">
             <label class="pos-label">Mode de paiement</label>
@@ -29740,7 +29751,7 @@ async function pcmdCreerTable(){
   const client = document.getElementById('pcmd-new-client').value.trim()||null;
   if(!table){ posAlert('Entrez un numéro ou nom de table.','warn'); return; }
   try {
-    const r = await apiFetch('POST','/pos/commandes',{ numero_table:table, client, lignes:[] });
+    const r = await apiFetch('POST','/pos/commandes',{ numero_table:table, client, lignes:[], caissier_id: _appUser?.caisse_employe_id || null });
     document.getElementById('pcmd-new-bg').classList.remove('open');
     posAlert(`Table "${table}" ouverte.`,'ok');
     await pcmdOuvrir(r.id);
@@ -29834,6 +29845,25 @@ async function pcmdLiberer(){
 }
 
 // ── Encaisser ─────────────────────────────────────────────────────────
+// Bar de l'encaissement : celui de la session EN_COURS du caissier connecté
+// (verrouillé, c'est elle qui fait foi côté serveur), sinon choix obligatoire.
+async function _pcmdEncLieuPreparer(){
+  const sel  = document.getElementById('pcmd-enc-lieu');
+  const note = document.getElementById('pcmd-enc-lieu-note');
+  if(!sel) return;
+  sel.disabled = false; sel.value = _posSessionLieu || '';
+  if(note) note.textContent = 'Aucune session de caisse ouverte : choisissez le bar de cette vente.';
+  if(!_appUser?.caisse_employe_id) return;
+  try {
+    const d = await apiFetch('GET', `/pos/caisse/dashboard?caissier_id=${_appUser.caisse_employe_id}`);
+    if(d.session_statut === 'EN_COURS' && d.lieu){
+      _posSessionLieu = d.lieu;
+      sel.value = d.lieu; sel.disabled = true;
+      if(note) note.textContent = 'Bar de votre session de caisse — la vente entre dans votre rapport de session.';
+    }
+  } catch(_){}
+}
+
 function pcmdEncaisserOuvrir(){
   if(_isReadOnly()){ _giAlert('Accès lecture seule — modification réservée à l\'administrateur.','err'); return; }
   if(!_pcmdCurrentId){ posAlert('Aucune table sélectionnée.'); return; }
@@ -29848,6 +29878,7 @@ function pcmdEncaisserOuvrir(){
   document.getElementById('pcmd-enc-tel').value        = '';
   document.getElementById('pcmd-enc-nif').value        = '';
   document.getElementById('pcmd-enc-echeance').value   = '';
+  _pcmdEncLieuPreparer();
   document.getElementById('pcmd-enc-bg').classList.add('open');
   _pcmdEncBtnUpdate();
 }
@@ -29893,6 +29924,12 @@ async function pcmdEncaisser(){
   const mode = document.getElementById('pcmd-enc-mode').value;
   const paye = parseFloat(document.getElementById('pcmd-enc-paye').value||0)||null;
   const body = { mode_paiement: mode, montant_paye: paye };
+  // Bar et session : la vente d'une table va au bar de la session du caissier
+  // qui encaisse (et dans son rapport de session) ; sans session, au bar choisi.
+  const lieu = document.getElementById('pcmd-enc-lieu')?.value || '';
+  if(!lieu){ posAlert('Choisissez le bar (Bar Devant ou Bar Piscine) avant d\'encaisser.','warn'); return; }
+  body.lieu = lieu;
+  if(_appUser?.caisse_employe_id) body.caissier_id = _appUser.caisse_employe_id;
   if(mode==='CREDIT'||mode==='MIXTE'){
     const clientInp = document.getElementById('pcmd-enc-client-nom');
     const nom = clientInp.value.trim();

@@ -348,6 +348,11 @@ class CommandeIn(BaseModel):
 
 class EncaisserCommandeIn(BaseModel):
     mode_paiement:  str            = "CASH"
+    # Qui encaisse et où : la vente rejoint la session EN_COURS de ce caissier
+    # (et donc son bar et son rapport de session). Sans session, `lieu` dit le
+    # bar (DEVANT/PISCINE) choisi à l'encaissement.
+    caissier_id:    Optional[int]  = None
+    lieu:           Optional[str]  = None
     montant_paye:   Optional[float]= None
     client_nom:     Optional[str]  = None
     client_id:      Optional[int]  = None
@@ -2643,10 +2648,14 @@ def encaisser_commande_route(
     commande_id: int,
     data: EncaisserCommandeIn,
     request: Request,
+    lieu_ecran: Optional[str] = Depends(_dept),
     db: Session = Depends(get_db),
 ):
+    payload = data.dict()
+    if not payload.get("lieu"):
+        payload["lieu"] = lieu_ecran
     try:
-        vente = _enc_commande(commande_id, data.dict(), db, utilisateur_id=_uid(request))
+        vente = _enc_commande(commande_id, payload, db, utilisateur_id=_uid(request))
     except ValueError as e:
         raise HTTPException(422, str(e))
     return {

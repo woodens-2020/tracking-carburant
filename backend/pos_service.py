@@ -624,7 +624,12 @@ def encaisser_commande(commande_id: int, data: dict,
             {"produit_id": l.produit_id, "quantite": float(l.quantite)}
             for l in commande.lignes
         ],
-        "caissier_id":    commande.caissier_id,
+        # Le caissier qui encaisse prime sur celui (souvent absent) de
+        # l'ouverture de table : la vente rejoint SA session, donc son bar et
+        # son rapport de session. Avant, une table encaissée sans caissier
+        # partait toujours au Bar Devant, hors de toute session.
+        "caissier_id":    data.get("caissier_id") or commande.caissier_id,
+        "lieu":           data.get("lieu"),
         "mode_paiement":  data.get("mode_paiement", "CASH"),
         "montant_paye":   data.get("montant_paye"),
         "client_nom":     data.get("client_nom") or commande.client,
