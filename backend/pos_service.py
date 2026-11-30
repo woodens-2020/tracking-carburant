@@ -130,7 +130,24 @@ def lieu_bar_caissiere(utilisateur_id: int | None, db: Session) -> str | None:
     if not emp:
         return None
     s = session_bar_en_cours(emp.id, db)
-    return s.lieu if s and s.lieu in LIEUX_VALIDES else None
+    if not s or s.lieu not in LIEUX_VALIDES or session_ancienne(s):
+        return None
+    return s.lieu
+
+
+# Une session EN_COURS ouverte depuis plus longtemps que ça (jour précédent,
+# jamais soumise) n'impose plus son bar : l'employé doit la soumettre puis
+# démarrer au bar où il travaille aujourd'hui. Le service de nuit (22 h → 2 h)
+# reste bien en dessous.
+SESSION_MAX_HEURES = 16
+
+
+def session_ancienne(s) -> bool:
+    from datetime import datetime, timezone, timedelta
+    if s is None or s.created_at is None:
+        return False
+    ouverte = s.created_at if s.created_at.tzinfo else s.created_at.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - ouverte > timedelta(hours=SESSION_MAX_HEURES)
 
 
 def _dec(v) -> Decimal:

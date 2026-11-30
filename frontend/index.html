@@ -6815,6 +6815,13 @@ select.sk-input{appearance:auto;-webkit-appearance:auto}
           <button class="pos-encaisser-btn" style="max-width:280px;margin:0 auto" onclick="posOuvrirModalDemarrage()">▶ Démarrer la session</button>
         </div>
 
+        <div id="pos-gate-ancienne" class="pos-card" style="display:none;padding:36px 24px;text-align:center;margin-bottom:14px;border:1px solid rgba(247,169,59,.5)">
+          <div style="font-size:38px;margin-bottom:10px">⚠️</div>
+          <div id="pd-ancienne-titre" style="font-size:17px;font-weight:700;color:#f7a93b;margin-bottom:6px">Session précédente non soumise</div>
+          <div id="pd-ancienne-sub" style="font-size:14px;color:rgba(255,255,255,.6);margin-bottom:18px;max-width:460px;margin-left:auto;margin-right:auto"></div>
+          <button class="pos-encaisser-btn" style="max-width:320px;margin:0 auto" onclick="posSoumettreSession()">Soumettre l'ancienne session</button>
+        </div>
+
         <div id="pos-gate-termine" class="pos-card" style="display:none;padding:36px 24px;text-align:center;margin-bottom:14px">
           <div style="font-size:38px;margin-bottom:10px">✅</div>
           <div style="font-size:17px;font-weight:700;color:#fff;margin-bottom:6px">Session terminée pour aujourd'hui</div>
@@ -25715,8 +25722,19 @@ function _posRenvoyerVersSession(d){
   // Caissière : retient le bar de sa session EN_COURS (ou l'oublie une fois
   // la session soumise) — toutes ses pages Bar le suivent (voir goTo).
   if(_posEstCaissiere() && d.caissier_id == _appUser?.caisse_employe_id){
-    const lieuSession = d.session_statut === 'EN_COURS' && (d.lieu==='DEVANT' || d.lieu==='PISCINE') ? d.lieu : null;
-    if(!lieuSession){ _appUser.bar_session_lieu = null; return false; }
+    // Une session ancienne (jour précédent, non soumise) n'impose pas son
+    // bar : l'employé la soumet d'abord (voir _posGateAncienneSession).
+    const lieuSession = d.session_statut === 'EN_COURS' && !_posSessionAncienne(d)
+      && (d.lieu==='DEVANT' || d.lieu==='PISCINE') ? d.lieu : null;
+    if(!lieuSession){
+      // Session soumise : elle n'est plus liée à un bar — l'écran reprend
+      // le bar de la page (Caisse Bar Devant / Caisse Bar Piscine).
+      const avait = _appUser.bar_session_lieu;
+      _appUser.bar_session_lieu = null;
+      const pageBase = _BARP_ALIAS[currentPage] ? 'PISCINE' : (_POS_BAR_PAGES.has(currentPage) ? 'DEVANT' : null);
+      if(avait && pageBase && _posDept !== pageBase){ goTo(currentPage); return true; }
+      return false;
+    }
     return _posBasculerVersBar(lieuSession);
   }
   if(d.session_statut !== 'EN_COURS' || !d.lieu || !_posDept || d.lieu === _posDept) return false;
@@ -25793,6 +25811,8 @@ function _posSetGate(hasCaissier, statut, peutOuvrir, nbSessionsJour, maxSession
   const gt = document.getElementById('pos-gate-termine');
   const vz = document.getElementById('pos-caisse-vente-zone');
   if(!gd || !gt || !vz) return;
+  const ga = document.getElementById('pos-gate-ancienne');
+  if(ga) ga.style.display = 'none';   // réaffichée au besoin par _posGateAncienneSession
 
   if(!hasCaissier){
     gd.style.display = 'none'; gt.style.display = 'none'; vz.style.display = '';
@@ -25819,6 +25839,39 @@ function _posSetGate(hasCaissier, statut, peutOuvrir, nbSessionsJour, maxSession
     if(titre) titre.textContent = 'Session de caisse non démarrée';
     if(sub)   sub.textContent   = "Démarrez votre session avant d'effectuer la première vente. La date et l'heure de démarrage seront enregistrées officiellement par le système.";
   }
+}
+
+// Session EN_COURS ouverte depuis plus de 16 h (jour précédent, jamais
+// soumise) : l'employé ne vend PAS dessus — sinon ses ventes d'aujourd'hui
+// iraient au bar d'hier (ex. Bar Piscine alors qu'il travaille au Bar
+// Devant). Il soumet d'abord l'ancienne session, puis démarre la nouvelle
+// en choisissant le bar où il travaille aujourd'hui. Le service de nuit
+// (session ouverte à 22 h, ventes à 2 h) n'est pas concerné.
+const _POS_SESSION_MAX_HEURES = 16;
+// Date d'ouverture de la session EN_COURS si elle est « ancienne » (plus de
+// 16 h), sinon null.
+function _posSessionAncienne(d){
+  if(!d || d.session_statut !== 'EN_COURS' || !d.session_ouverte_le) return null;
+  // Heure serveur sans fuseau (SQLite) = UTC.
+  const iso = /[zZ]|[+-]\d\d:?\d\d$/.test(d.session_ouverte_le) ? d.session_ouverte_le : d.session_ouverte_le + 'Z';
+  const ouverte = new Date(iso);
+  return (Date.now() - ouverte.getTime()) / 3600000 >= _POS_SESSION_MAX_HEURES ? ouverte : null;
+}
+function _posGateAncienneSession(d){
+  const ga = document.getElementById('pos-gate-ancienne');
+  if(!ga) return;
+  const ouverte = _posSessionAncienne(d);
+  if(!ouverte){ ga.style.display = 'none'; return; }
+  const jour = ouverte.toLocaleDateString('fr-FR', {weekday:'long', day:'numeric', month:'long'});
+  const heure = ouverte.toLocaleTimeString('fr-FR', {hour:'2-digit', minute:'2-digit'});
+  const sub = document.getElementById('pd-ancienne-sub');
+  if(sub) sub.textContent = `Votre session du ${jour} (${heure}) au ${_posDeptLibelle(d.lieu)} est toujours ouverte. `
+    + `Soumettez-la d'abord : vous démarrerez ensuite une nouvelle session en choisissant le bar où vous travaillez aujourd'hui, `
+    + `pour que vos ventes aillent dans le bon bar.`;
+  ga.style.display = '';
+  ['pos-gate-demarrer','pos-gate-termine','pos-caisse-vente-zone'].forEach(id=>{
+    const el = document.getElementById(id); if(el) el.style.display = 'none';
+  });
 }
 
 // Le lieu (Bar Devant / Bar Piscine) est choisi ici, AVANT que la session
@@ -25890,6 +25943,7 @@ async function _posDashLoadData(caissier_id){
     const btnSoumettre = document.getElementById('pos-btn-soumettre');
     if(btnSoumettre) btnSoumettre.style.display = (d.session_statut==='EN_COURS') ? '' : 'none';
     _posSetGate(true, d.session_statut, d.peut_ouvrir_nouvelle_session, d.nb_sessions_jour, d.max_sessions_par_jour);
+    _posGateAncienneSession(d);
 
     const nb    = document.getElementById('pos-dash-nb');
     const total = document.getElementById('pos-dash-total');

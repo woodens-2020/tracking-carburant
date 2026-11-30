@@ -401,6 +401,10 @@ def dashboard_caissiere(
         "session_statut": session.statut if session else None,
         "numero_session": session.numero_session if session else None,
         "lieu":          session.lieu if session else None,
+        # Jour d'ouverture de la session affichée : une session EN_COURS
+        # d'un jour précédent (non soumise) doit être signalée à l'employé.
+        "date_session":  str(session.date_session) if session else None,
+        "session_ouverte_le": session.created_at.isoformat() if session and session.created_at else None,
         "nb_sessions_jour": len(sessions_du_jour),
         "max_sessions_par_jour": MAX_SESSIONS_PAR_JOUR,
         "peut_ouvrir_nouvelle_session": len(sessions_du_jour) < MAX_SESSIONS_PAR_JOUR or _employe_est_admin(employe, db),

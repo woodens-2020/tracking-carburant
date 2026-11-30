@@ -199,3 +199,55 @@ def test_commande_de_caissiere_suit_sa_session(client, db):
                    json={"mode_paiement": "CASH"})
     assert r.status_code == 200, r.text
     assert db.get(BarVente, r.json()["vente_id"]).lieu == "PISCINE"
+
+
+# ── Rapport général (Caisse) : l'exemple de la direction ──────────
+
+@pytest.mark.parametrize("bar,ecran", [("DEVANT", "PISCINE"), ("PISCINE", "DEVANT"), ("DEVANT", "DEVANT")])
+def test_rapport_general_3_coca(client, db, bar, ecran):
+    """« Je me connecte au Bar Devant, je vends 3 Coca : dans le rapport
+    général ils sont au Bar Devant, jamais au Bar Piscine. »"""
+    from datetime import date, timedelta
+    emp, _ = _employe(db)
+    pid = _produit(client)
+    _stock(client, pid, bar)
+    per = f"date_debut={date.today() - timedelta(days=1)}&date_fin={date.today() + timedelta(days=1)}"
+    avant = client.get(f"/api/caisse/rapport?{per}", headers=H).json()["autres_departements"]["bars"]
+    _ouvrir(client, emp, bar)
+    r = client.post(f"/api/pos/ventes?lieu={ecran}", headers=H, json={
+        "caissier_id": emp.id, "lignes": [{"produit_id": pid, "quantite": 3}], "mode_paiement": "CASH"})
+    assert r.status_code == 201, r.text
+    apres = client.get(f"/api/caisse/rapport?{per}", headers=H).json()["autres_departements"]["bars"]
+    autre = "PISCINE" if bar == "DEVANT" else "DEVANT"
+    assert round(apres[bar]["entrees"] - avant[bar]["entrees"], 2) == 300.0
+    assert apres[autre]["entrees"] == avant[autre]["entrees"]
+
+
+def test_session_d_hier_non_soumise_n_impose_pas_son_bar(client, db):
+    """Session Piscine d'hier jamais soumise : aujourd'hui elle n'impose plus
+    le Bar Piscine aux pages de l'employé (il doit la soumettre)."""
+    from datetime import datetime, timedelta, timezone
+    from models import BarSessionCaisse
+    from pos_service import lieu_bar_caissiere
+    from pos_routes import _dept
+    emp, u = _employe(db)
+    _ouvrir(client, emp, "PISCINE")
+    s = db.query(BarSessionCaisse).filter_by(caissier_id=emp.id).one()
+    s.created_at = datetime.now(timezone.utc) - timedelta(hours=20)
+    db.commit()
+    assert lieu_bar_caissiere(u.id, db) is None
+    assert _dept(_req(u), "DEVANT", db) == "DEVANT"
+    d = client.get(f"/api/pos/caisse/dashboard?caissier_id={emp.id}", headers=H).json()
+    assert d["session_ouverte_le"] and d["lieu"] == "PISCINE"
+
+
+def test_service_de_nuit_garde_son_bar(client, db):
+    from datetime import datetime, timedelta, timezone
+    from models import BarSessionCaisse
+    from pos_service import lieu_bar_caissiere
+    emp, u = _employe(db)
+    _ouvrir(client, emp, "PISCINE")
+    s = db.query(BarSessionCaisse).filter_by(caissier_id=emp.id).one()
+    s.created_at = datetime.now(timezone.utc) - timedelta(hours=5)   # 22 h → 3 h
+    db.commit()
+    assert lieu_bar_caissiere(u.id, db) == "PISCINE"
