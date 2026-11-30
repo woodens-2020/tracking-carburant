@@ -32,20 +32,30 @@ from pos_service import (
     encaisser_vente as _encaisser, annuler_vente as _annuler,
     encaisser_commande as _enc_commande, stats_bar,
     LIEUX_VALIDES, DEPARTEMENT_LIBELLE, normaliser_lieu, clause_lieu, filtrer_lieu, lieu_de,
-    cash_vente,
+    cash_vente, lieu_bar_caissiere,
 )
 
 router = APIRouter(prefix="/api/pos", tags=["POS Bar"])
 
 
-def _dept(lieu: Optional[str] = Query(None, description="DEVANT (Bar) ou PISCINE — vide = tous départements")) -> Optional[str]:
+def _dept(request: Request,
+          lieu: Optional[str] = Query(None, description="DEVANT (Bar) ou PISCINE — vide = tous départements"),
+          db: Session = Depends(get_db)) -> Optional[str]:
     """Département demandé par l'écran (Bar ou Piscine) — voir
     pos_service.DEPARTEMENT_LIBELLE. Toutes les listes, analyses et caisses
-    du module le prennent en paramètre pour ne jamais mélanger les deux."""
+    du module le prennent en paramètre pour ne jamais mélanger les deux.
+
+    Une caissière dont la session est ouverte dans un bar reste dans CE bar :
+    le bar de sa session remplace celui de l'écran (voir lieu_bar_caissiere)."""
     try:
-        return normaliser_lieu(lieu)
+        lieu = normaliser_lieu(lieu)
     except ValueError as e:
         raise HTTPException(422, str(e))
+    if lieu is not None:
+        lieu_session = lieu_bar_caissiere(_uid(request), db)
+        if lieu_session:
+            return lieu_session
+    return lieu
 
 
 def _renfl_departement(lieu: Optional[str]) -> str:

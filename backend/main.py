@@ -1049,7 +1049,11 @@ def me(request: Request, db: Session = Depends(get_db)):
     # de l'utilisateur à ses seules données personnelles. Un manager/admin ne
     # doit jamais perdre sa vue d'ensemble à cause de ça.
     emp_pour_role = emp if est_caissier else None
+    from pos_service import lieu_bar_caissiere as _lieu_bar_caissiere
     return {
+        # Bar (DEVANT/PISCINE) de la session ouverte d'une caissière : toutes
+        # ses pages Bar suivent ce bar (division Bar Devant / Bar Piscine).
+        "bar_session_lieu": _lieu_bar_caissiere(user.id, db),
         "id":          user.id,
         "username":    user.username,
         "nom_complet": user.nom_complet,

@@ -105,6 +105,34 @@ def session_bar_en_cours(caissier_id: int, db: Session) -> BarSessionCaisse | No
     )
 
 
+def lieu_bar_caissiere(utilisateur_id: int | None, db: Session) -> str | None:
+    """Bar (DEVANT / PISCINE) choisi par une CAISSIÈRE à l'ouverture de sa
+    session EN_COURS — None si l'utilisateur n'est pas une caissière (manager,
+    PDG, admin gardent la vue des deux bars) ou n'a pas de session ouverte.
+
+    Règle de division : l'employé connecté au Bar Devant travaille pour le
+    Bar Devant, connecté au Bar Piscine pour le Bar Piscine — ses ventes,
+    commandes, dépenses et toutes ses pages suivent ce bar, quel que soit
+    l'écran du menu par lequel il est passé."""
+    if not utilisateur_id:
+        return None
+    from models import Utilisateur, Employe
+    u = db.get(Utilisateur, utilisateur_id)
+    if not u or u.role in ("admin", "pdg"):
+        return None
+    perms = (u.role_obj.permissions or {}) if u.role_obj else {}
+    if perms.get("admin"):
+        return None
+    role_nom = ((u.role_obj.nom if u.role_obj else None) or u.poste or "").strip().lower()
+    if not role_nom.startswith("caissi"):
+        return None
+    emp = db.query(Employe).filter_by(utilisateur_id=u.id, actif=True).first()
+    if not emp:
+        return None
+    s = session_bar_en_cours(emp.id, db)
+    return s.lieu if s and s.lieu in LIEUX_VALIDES else None
+
+
 def _dec(v) -> Decimal:
     """Conversion sûre en Decimal."""
     return Decimal(str(v)) if v is not None else Decimal("0")

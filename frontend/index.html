@@ -14754,6 +14754,13 @@ function goTo(page){
   // départements ne se mélangent jamais (ventes, caisse, dépenses, analyses).
   const basePage = _PISCINE_ALIAS[page] || _BARP_ALIAS[page] || page;
   _posDept = _PISCINE_ALIAS[page] ? 'CARTES' : _BARP_ALIAS[page] ? 'PISCINE' : (_POS_BAR_PAGES.has(basePage) ? 'DEVANT' : null);
+  // Division Bar Devant / Bar Piscine : une caissière dont la session est
+  // ouverte dans un bar travaille pour CE bar — toutes ses pages Bar
+  // (caisse, mes ventes, sessions, dépenses…) suivent le bar de sa session,
+  // quel que soit le menu par lequel elle arrive.
+  const _barCaissiere = _appUser?.bar_session_lieu;
+  if((_posDept==='DEVANT' || _posDept==='PISCINE') && (_barCaissiere==='DEVANT' || _barCaissiere==='PISCINE'))
+    _posDept = _barCaissiere;
   document.body.dataset.posDept = _posDept || '';
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.nav-item, .mnav-btn').forEach(n=>n.classList.remove('active'));
@@ -25704,7 +25711,15 @@ async function loadPosCaisse(){
 // l'emmène sur la caisse de sa session — ses ventes y sont de toute façon
 // rattachées. Renvoie true si une redirection a eu lieu.
 function _posRenvoyerVersSession(d){
-  if(!d || d.session_statut !== 'EN_COURS' || !d.lieu || !_posDept || d.lieu === _posDept) return false;
+  if(!d) return false;
+  // Caissière : retient le bar de sa session EN_COURS (ou l'oublie une fois
+  // la session soumise) — toutes ses pages Bar le suivent (voir goTo).
+  if(_posEstCaissiere() && d.caissier_id == _appUser?.caisse_employe_id){
+    const lieuSession = d.session_statut === 'EN_COURS' && (d.lieu==='DEVANT' || d.lieu==='PISCINE') ? d.lieu : null;
+    if(!lieuSession){ _appUser.bar_session_lieu = null; return false; }
+    return _posBasculerVersBar(lieuSession);
+  }
+  if(d.session_statut !== 'EN_COURS' || !d.lieu || !_posDept || d.lieu === _posDept) return false;
   if(!['pos-caisse','barp-caisse'].includes(currentPage)) return false;
   const cible = d.lieu === 'PISCINE' ? 'barp-caisse' : 'pos-caisse';
   if(!_canAccess(cible)){
@@ -25713,6 +25728,26 @@ function _posRenvoyerVersSession(d){
   }
   toast(`Session en cours au département ${_posDeptLibelle(d.lieu)} — caisse ${_posDeptLibelle(d.lieu)} ouverte.`, 'ok');
   goTo(cible);
+  return true;
+}
+
+// Vraie caissière (pas manager / admin, qui gardent la vue des deux bars).
+function _posEstCaissiere(){
+  if(!_appUser || _appUser.est_admin) return false;
+  return !!_appUser.employe_id || (_appUser.role_nom||_appUser.poste||'').toLowerCase().startsWith('caissi');
+}
+
+// La caissière travaille désormais pour le bar `lieu` : on le retient et, si
+// l'écran affiché est celui de l'autre bar, on la place sur l'écran de SON
+// bar. Renvoie true si la page a été rechargée.
+function _posBasculerVersBar(lieu){
+  if(!_posEstCaissiere() || (lieu!=='DEVANT' && lieu!=='PISCINE')) return false;
+  _appUser.bar_session_lieu = lieu;
+  if(!_posDept || _posDept==='CARTES' || _posDept===lieu) return false;
+  const base = _BARP_ALIAS[currentPage] || currentPage;
+  const cible = lieu==='PISCINE' ? (_BAR_VERS_BARP[base] || base) : base;
+  toast(`Vous travaillez au ${_posDeptLibelle(lieu)} — vos ventes et rapports vont au ${_posDeptLibelle(lieu)}.`, 'ok');
+  goTo(_canAccess(cible) ? cible : currentPage);
   return true;
 }
 
@@ -25798,7 +25833,8 @@ function posOuvrirModalDemarrage(){
   const nomEl = document.getElementById('pd-caissier-nom');
   if(nomEl) nomEl.textContent = sel.options[sel.selectedIndex]?.textContent?.trim() || '—';
   const lieuSel = document.getElementById('pd-lieu-sel');
-  if(lieuSel) lieuSel.value = '';
+  // Pré-choisi : le bar de l'écran ouvert (Caisse Bar Devant / Caisse Bar Piscine).
+  if(lieuSel) lieuSel.value = _posLieuDept() || '';
   document.getElementById('pos-demarrer-modal-bg').classList.add('open');
 }
 
@@ -25814,6 +25850,7 @@ async function posConfirmerDemarrage(){
     const lieuLabel = lieu === 'PISCINE' ? 'Bar Piscine' : 'Bar Devant';
     const numTxt = s.numero_session > 1 ? `Session #${s.numero_session} ` : '';
     posAlert(`${numTxt}démarrée — ${lieuLabel}.`, 'ok');
+    if(_posBasculerVersBar(s.lieu || lieu)) return;
   } catch(e){ posAlert(e.message||t('pos.caisse.err.ouvertureSession'), 'err'); return; }
   const cid2 = document.getElementById('pos-caissier-sel')?.value;
   if(cid2) _posDashLoadData(cid2);
