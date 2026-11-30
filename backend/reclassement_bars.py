@@ -160,12 +160,33 @@ def annuler_reclassement(db):
     return n
 
 
+def _apercu_detail(changements, db):
+    """Par employé : combien de ses ventes changent de bar (journal)."""
+    from models import Employe
+    par_emp = Counter()
+    for c in changements:
+        eid = c["apres"]["caissier_id"]
+        par_emp[(eid, f"{c['avant']['lieu'] or 'SANS_BAR'}->{c['apres']['lieu']}")] += 1
+    noms = {e.id: f"{e.prenom} {e.nom}" for e in db.query(Employe).all()}
+    return {f"{noms.get(eid, eid)} {sens}": n for (eid, sens), n in par_emp.most_common(40)}
+
+
 def au_demarrage():
-    """Appelé par database.init_db : applique une fois, écrit le résumé dans
-    le journal du serveur."""
+    """Appelé par database.init_db. Par défaut APERÇU seulement : le
+    résumé de ce qui serait changé est écrit dans le journal, rien n'est
+    modifié. RECLASSEMENT_BARS=appliquer applique une fois (marqueur)."""
+    import os
     from database import SessionLocal
     db = SessionLocal()
     try:
+        if os.getenv("RECLASSEMENT_BARS", "").strip().lower() != "appliquer":
+            from models import AuditLog
+            if db.query(AuditLog).filter(AuditLog.action == MARQUEUR).first():
+                return
+            ch = calculer(db)
+            print(f"[reclassement bars] APERÇU (rien modifié) : {resume(ch)}")
+            print(f"[reclassement bars] APERÇU par employé : {_apercu_detail(ch, db)}")
+            return
         r = appliquer(db)
         if r is not None:
             print(f"[reclassement bars] fait : {r}")
