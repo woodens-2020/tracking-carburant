@@ -171,6 +171,40 @@ def _apercu_detail(changements, db):
     return {f"{noms.get(eid, eid)} {sens}": n for (eid, sens), n in par_emp.most_common(40)}
 
 
+def diagnostic_sessions(db):
+    """Lecture seule. 1) Ventes faites plus de 16 h après l'ouverture de
+    leur session (session de la veille jamais soumise, qui a continué) —
+    par employé, bar de la session et jour de la vente. 2) Sessions par
+    employé et par bar."""
+    from datetime import timedelta, timezone
+    from models import BarVente, BarSessionCaisse, Employe
+    from tz_utils import HAITI_TZ
+    noms = {e.id: f"{e.prenom} {e.nom}" for e in db.query(Employe).all()}
+    sessions = {s.id: s for s in db.query(BarSessionCaisse).all()}
+    tardives = Counter()
+    montants = Counter()
+    for v in db.query(BarVente).filter(BarVente.session_id.isnot(None), BarVente.statut != "ANNULEE").all():
+        s = sessions.get(v.session_id)
+        if not s or not s.created_at or not v.date_heure:
+            continue
+        o = s.created_at if s.created_at.tzinfo else s.created_at.replace(tzinfo=timezone.utc)
+        d = v.date_heure if v.date_heure.tzinfo else v.date_heure.replace(tzinfo=timezone.utc)
+        if d - o > timedelta(hours=16):
+            k = (noms.get(s.caissier_id, s.caissier_id), s.lieu, s.id,
+                 str(o.astimezone(HAITI_TZ).date()), str(d.astimezone(HAITI_TZ).date()))
+            tardives[k] += 1
+            montants[k] += float(v.montant_total or 0)
+    par_emp = Counter((noms.get(s.caissier_id, s.caissier_id), s.lieu or "SANS_BAR") for s in sessions.values())
+    return {
+        "ventes_sur_session_d_un_autre_jour": [
+            {"employe": k[0], "bar_session": k[1], "session": k[2], "ouverte_le": k[3],
+             "vente_le": k[4], "nb": n, "montant": round(montants[k], 2)}
+            for k, n in sorted(tardives.items(), key=lambda x: (x[0][4], x[0][0]))
+        ],
+        "sessions_par_employe": {f"{e} {b}": n for (e, b), n in sorted(par_emp.items())},
+    }
+
+
 def au_demarrage():
     """Appelé par database.init_db. Par défaut APERÇU seulement : le
     résumé de ce qui serait changé est écrit dans le journal, rien n'est
@@ -181,6 +215,15 @@ def au_demarrage():
     try:
         if os.getenv("RECLASSEMENT_BARS", "").strip().lower() != "appliquer":
             from models import AuditLog
+            try:
+                diag = diagnostic_sessions(db)
+                print(f"[diagnostic bars] sessions par employé : {diag['sessions_par_employe']}", flush=True)
+                for ligne in diag["ventes_sur_session_d_un_autre_jour"]:
+                    print(f"[diagnostic bars] vente sur session d'un autre jour : {ligne}", flush=True)
+                print(f"[diagnostic bars] total lignes session d'un autre jour : "
+                      f"{len(diag['ventes_sur_session_d_un_autre_jour'])}", flush=True)
+            except Exception as e:
+                print(f"[diagnostic bars] erreur : {e}", flush=True)
             if db.query(AuditLog).filter(AuditLog.action == MARQUEUR).first():
                 return
             ch = calculer(db)
