@@ -703,6 +703,9 @@ def init_db():
     _migrate_columns()          # ajoute les colonnes manquantes sur SQLite
     _reprise_piscine_et_paiements_hotel()
     _depot_remise_a_zero_initiale()
+    # Ventes passées remises dans le bar où l'employé était connecté (30/11/2026).
+    from reclassement_bars import au_demarrage as _reclassement_bars
+    _reclassement_bars()
 
     db = SessionLocal()
     try:
